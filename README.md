@@ -1,44 +1,65 @@
-<img src="Icon/Scooch.png" width="128" alt="Scooch icon">
+<p align="center"><img src="Icon/Scooch.png" width="128" alt="Scooch icon"></p>
 
-# Scooch
+<h1 align="center">Scooch</h1>
 
-A small macOS menu bar app that pairs two windows. One takes most of the screen and the other
-is pushed off the edge until only a strip shows. Click the strip and they slide across and
-swap places.
+<p align="center">A tiny Mac menu bar app for flipping between two windows that both deserve the big spot.</p>
 
-## Use
+<p align="center"><img src="docs/swap.gif" width="800" alt="Clicking the strip at the edge of the screen slides that window in and pushes the other one out"></p>
 
-- **Pair:** drag a window to the top-left corner area, and another to the top-right. An outline
-  shows where it will land.
-- **Swap:** click the strip.
-- **Take a window out:** drag it away from the corners. Or choose *Unpair and Restore* in the menu.
+## Why you might want it
 
-The menu also has the window width (51–99%, separately for each monitor), animation speed,
-Open at Login, and hiding the menu bar icon. Open the app again to bring the icon back.
+Split screen gives each window half the room, which is usually not enough for either. Stacking
+them means digging for the one underneath.
 
-Every monitor and every Desktop can have its own pair. Screen edges, the menu bar and
-Option-drags are left to macOS's own window tiling.
+Scooch gives one window most of the screen and parks the other at the edge, with a strip still
+showing. Need the other one? Click the strip. It slides in, the first one scooches over, and
+you keep going.
 
-## Build
+It's handy for notes and a browser, code and docs, or a video call and whatever you're really
+working on.
 
-Needs macOS 14 or later and Xcode 26 or later.
+## How it works
 
-```sh
-./build.sh                                  # makes Scooch.app here
-ditto Scooch.app /Applications/Scooch.app   # install (quit Scooch first)
-```
+### 1. Drag two windows to the top corners
 
-On first launch, allow Scooch under System Settings > Privacy & Security > Accessibility.
-The build is signed with an Apple Development certificate if you have one; otherwise macOS
-asks for that permission again after every build.
+One to the top left, one to the top right. When an outline shows up, let go.
 
-`./test.sh` pairs and swaps two test windows at three widths. Don't click while it runs.
+<img src="docs/pair.gif" width="700" alt="Dragging one window to the top left and another to the top right pairs them">
 
-## Good to know
+### 2. Click the strip to swap
 
-- It uses a few private macOS calls (matching windows, Desktop numbers), so it can't go on the
-  Mac App Store, and a macOS update could break it.
-- With monitors side by side, a window isn't pushed onto the neighbouring one. It's tucked
-  behind the front window instead, so there's no full slide in that direction.
-- The bundle ID is still `local.duet.windowpair`, from the app's first name. Changing it would
-  reset the Accessibility permission and settings.
+That's the whole trick. There are no shortcuts to memorize. To split the pair up, drag a
+window back out to the middle.
+
+### 3. Make it yours
+
+Click the menu bar icon and drag the **Width** slider to choose how much room the front window
+gets, anywhere from 51% to 99%. Your windows follow along as you drag.
+
+<img src="docs/width.gif" width="700" alt="Dragging the Width slider in the Scooch menu resizes both windows live">
+
+You can also:
+
+- pick a fast, default or slow slide
+- have Scooch open when you log in
+- hide the menu bar icon (open Scooch again to bring it back)
+
+<sub>The apps in these clips are made up. The moves are Scooch's own.</sub>
+
+## Plays nicely with your Mac
+
+- **Several Desktops?** Each one can have its own pair.
+- **Several monitors?** Each one gets its own pair and its own width.
+- **Like macOS window snapping?** Keep it. Scooch leaves the screen edges to macOS.
+- **Private.** Scooch never goes online, and it doesn't record your screen or what you type.
+
+## Get it
+
+1. Download the DMG from the [Releases page](../../releases) and drag Scooch to Applications.
+2. Open it. macOS will block it the first time, because this beta isn't notarized by Apple.
+   Go to **System Settings > Privacy & Security** and click **Open Anyway**.
+3. Turn Scooch on under **System Settings > Privacy & Security > Accessibility**. That's the
+   permission macOS requires before an app can move other apps' windows.
+
+You'll need an Apple silicon Mac with macOS 14 or later. It's still a beta, and so far it's only
+been tested on macOS 27.
