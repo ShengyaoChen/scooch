@@ -2,7 +2,7 @@
 
 <h1 align="center">Scooch</h1>
 
-<p align="center">A tiny Mac menu bar app for flipping between two windows that both deserve the big spot.</p>
+<p align="center">A tiny Mac menu bar app for flipping between two or three windows that all deserve the big spot.</p>
 
 <p align="center"><img src="docs/swap.gif" width="800" alt="Clicking the strip at the edge of the screen slides that window in and pushes the other one out"></p>
 
@@ -28,13 +28,20 @@ One to the top left, one to the top right. When an outline shows up, let go.
 
 ### 2. Click the strip to swap
 
-That's the whole trick. There are no shortcuts to memorize. To split the pair up, drag a
-window back out to the middle.
+That's the whole trick. There are no shortcuts to memorize. To take a window out, drag it down,
+away from the top.
 
-### 3. Make it yours
+### 3. Got a third window? Drop it in the middle
+
+Drag it to the top middle, just below the menu bar. Now you have a strip on each side: click
+right to scooch right, click left to scooch left.
+
+<img src="docs/three.gif" width="700" alt="Dropping a third window at the top middle, then clicking the strips to slide between left, middle and right">
+
+### 4. Make it yours
 
 Click the menu bar icon and drag the **Width** slider to choose how much room the front window
-gets, anywhere from 51% to 99%. Your windows follow along as you drag.
+gets, anywhere from 60% to 95%. Your windows follow along as you drag.
 
 <img src="docs/width.gif" width="700" alt="Dragging the Width slider in the Scooch menu resizes both windows live">
 
@@ -48,8 +55,8 @@ You can also:
 
 ## Plays nicely with your Mac
 
-- **Several Desktops?** Each one can have its own pair.
-- **Several monitors?** Each one gets its own pair and its own width.
+- **Several Desktops?** Each one can have its own set of windows.
+- **Several monitors?** Each one gets its own set and its own width.
 - **Like macOS window snapping?** Keep it. Scooch leaves the screen edges to macOS.
 - **Private.** Scooch never goes online, and it doesn't record your screen or what you type.
 

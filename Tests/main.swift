@@ -36,7 +36,7 @@ Timer.scheduledTimer(withTimeInterval: 0.1, repeats: false) { _ in
     }
 
     var failed = false
-    for percent in [51, 75, 99] {
+    for percent in [60, 75, 95] {
         let width = (area.width * CGFloat(percent) / 100).rounded()
         stage.setStrip(CGFloat(100 - percent) / 100)
         settle(0.8)

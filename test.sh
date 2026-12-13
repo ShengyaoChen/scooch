@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Pairs and swaps two coloured test windows at 51%, 75% and 99% width (about 10 seconds).
+# Pairs and swaps two coloured test windows at 60%, 75% and 95% width (about 10 seconds).
 # Don't click or type while it runs: the test app has to stay in front.
 set -e
 cd "${0:A:h}"

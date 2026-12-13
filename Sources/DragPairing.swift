@@ -1,11 +1,13 @@
 import AppKit
 
-/// Turns window drags into pairs: dropping a window in the top-left or top-right corner zone
-/// puts it in that slot, and dragging it back out frees it.
+/// Turns window drags into pairs: dropping a window in the top-left, top-middle or top-right
+/// zone puts it in that slot, and dragging it back out frees it.
 /// All points use the Accessibility coordinate space (origin top-left of the primary display).
 final class DragPairing {
-    /// Each zone is this fraction of the screen's width and height.
+    /// Each zone is this fraction of the screen's width, and the corner ones also of its height.
     static let zoneSize: CGFloat = 0.2
+    /// The middle zone is lower, because windows are often just moved around there.
+    static let middleZoneHeight: CGFloat = 0.1
     /// Shorter drags are treated as clicks with a shaky hand.
     private let minimumDrag: CGFloat = 40
 
@@ -85,12 +87,12 @@ final class DragPairing {
         onChange?()
     }
 
-    /// Pairs the frontmost window of each named app on the main display, without dragging.
-    func pair(left: String, right: String) {
+    /// Puts the frontmost window of each named app on the main display in a slot, without dragging.
+    func pair(_ names: [(String, Side)]) {
         guard let display = Display.all.first else { return }
         let stage = visibleStage(on: display) ?? addStage(on: display)
         let stack = StackEntry.current()
-        for (name, side) in [(left, Side.left), (right, .right)] {
+        for (name, side) in names {
             for entry in stack where NSRunningApplication(processIdentifier: entry.pid)?.localizedName == name {
                 guard let w = Window.all(of: entry.pid).first(where: { $0.id == entry.id }), w.isStandard else { continue }
                 stage.place(w, originalFrame: entry.frame, on: side)
@@ -165,20 +167,27 @@ final class DragPairing {
         return tiling.claims(point, screen: display.full, area: display.area, optionDown: optionDown())
     }
 
-    /// Where the dragged window would go if dropped now. Either the pointer is in a corner zone,
+    /// Where the dragged window would go if dropped now. Either the pointer is in a zone,
     /// or the window has been pushed well past the side of the screen near the top: a wide window
     /// held by the middle of its title bar gets there long before the pointer does.
     private func dropTarget(at point: CGPoint) -> (Side, Display)? {
         if let zone = DragPairing.zone(at: point) { return zone }
-        guard let drag, let display = Display.at(point),
+        guard let display = Display.at(point) else { return nil }
+        let full = display.full
+        let inMiddle = point.y <= full.minY + full.height * DragPairing.middleZoneHeight
+            && abs(point.x - full.midX) <= full.width * DragPairing.zoneSize / 2
+        let middle: (Side, Display)? = inMiddle ? (.middle, display) : nil
+        guard let drag,
               point.y <= display.full.minY + display.full.height * DragPairing.zoneSize,
-              let frame = StackEntry.current().first(where: { $0.id == drag.id })?.frame else { return nil }
+              let frame = StackEntry.current().first(where: { $0.id == drag.id })?.frame else { return middle }
+        // Held near one end, the pointer says more about where the window should go than its edges.
+        if inMiddle, abs(frame.midX - point.x) > frame.width / 4 { return middle }
         func overshoot(_ side: Side) -> CGFloat {
             if display.hasNeighbour(on: side) { return 0 } // it's on its way to that monitor
             return side == .left ? display.full.minX - frame.minX : frame.maxX - display.full.maxX
         }
         let side: Side = overshoot(.left) >= overshoot(.right) ? .left : .right
-        return overshoot(side) >= display.full.width * 0.05 ? (side, display) : nil
+        return overshoot(side) >= display.full.width * 0.05 ? (side, display) : middle
     }
 
     /// Which corner zone a point is in, and on which monitor.

@@ -30,10 +30,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSLog("Scooch: started, accessibility access: %@", hasPermission(prompt: true) ? "yes" : "no")
         NSLog("Scooch: open at login status %d", SMAppService.mainApp.status.rawValue) // 1 is on
 
-        // For development: Scooch --pair "Left App" "Right App"
+        // For development: Scooch --pair "Left App" ["Middle App"] "Right App"
         let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--pair"), args.count > i + 2 {
-            pairing.pair(left: args[i + 1], right: args[i + 2])
+        if let i = args.firstIndex(of: "--pair") {
+            let names = args[(i + 1)...].prefix { !$0.hasPrefix("-") }
+            if names.count == 2 { pairing.pair(Array(zip(names, [.left, .right]))) }
+            // The middle one last, so it ends up in front.
+            if names.count == 3 { pairing.pair([(names[i + 1], .left), (names[i + 3], .right), (names[i + 2], .middle)]) }
         }
     }
 
@@ -134,14 +137,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if pairing.stages.isEmpty {
             // Short lines: the longest one sets the width of the whole menu.
             menu.addItem(withTitle: "No paired windows", action: nil, keyEquivalent: "")
-            menu.addItem(withTitle: "Drag two to the top corners", action: nil, keyEquivalent: "")
+            menu.addItem(withTitle: "Drag two or three to the top", action: nil, keyEquivalent: "")
         } else {
             let labelled = pairing.stages.map { (label: self.label(for: $0), stage: $0) }
                 .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
             for (label, stage) in labelled {
                 menu.addItem(.sectionHeader(title: label))
-                let name = { (side: Side) in stage.slots[side]?.window.appName ?? "(empty)" }
-                menu.addItem(withTitle: "\(name(.left))  |  \(name(.right))", action: nil, keyEquivalent: "")
+                // Until there are two windows, show which side is still free.
+                let sides = stage.isPaired || stage.slots[.middle] != nil ? stage.sides : [.left, .right]
+                let names = sides.map { stage.slots[$0]?.window.appName ?? "(empty)" }
+                menu.addItem(withTitle: names.joined(separator: "  |  "), action: nil, keyEquivalent: "")
             }
             menu.addItem(.separator())
             add(to: menu, pairing.stages.count > 1 ? "Unpair All and Restore" : "Unpair and Restore", #selector(restoreAll))

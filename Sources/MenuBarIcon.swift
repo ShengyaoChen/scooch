@@ -2,11 +2,13 @@ import AppKit
 
 /// The app icon in miniature: a big window and the strip it pushed off the edge.
 /// Outlined, the strip in gray, with the front window filled in when there is a pair.
+/// With the middle window in front there is a strip on both sides.
 enum MenuBarIcon {
     static func image(front: Side?) -> NSImage {
         let size = NSSize(width: 22, height: 18)
         let image = NSImage(size: size, flipped: false) { _ in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            if front == .middle { drawMiddle(context, size.width); return true }
             if front == .right { // mirrored, strip on the left
                 context.translateBy(x: size.width, y: 0)
                 context.scaleBy(x: -1, y: 1)
@@ -30,9 +32,27 @@ enum MenuBarIcon {
         switch front {
         case nil: image.accessibilityDescription = "Scooch, no pair"
         case .left: image.accessibilityDescription = "Scooch, left window in front"
+        case .middle: image.accessibilityDescription = "Scooch, middle window in front"
         case .right: image.accessibilityDescription = "Scooch, right window in front"
         }
         return image
+    }
+
+    private static func drawMiddle(_ context: CGContext, _ width: CGFloat) {
+        // A slightly narrower window in the centre leaves room for two strips.
+        context.addPath(CGPath(roundedRect: CGRect(x: 5, y: 2, width: 12, height: 14),
+                               cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil))
+        context.fillPath()
+        context.setLineWidth(1.5)
+        context.setAlpha(0.45)
+        for mirrored in [false, true] {
+            context.saveGState()
+            if mirrored { context.translateBy(x: width, y: 0); context.scaleBy(x: -1, y: 1) }
+            context.translateBy(x: 2, y: 0)
+            context.addPath(strip(inset: 0.75))
+            context.strokePath()
+            context.restoreGState()
+        }
     }
 
     private static let cornerRadius: CGFloat = 3

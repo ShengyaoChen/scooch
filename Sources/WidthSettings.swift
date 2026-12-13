@@ -2,7 +2,7 @@ import Foundation
 
 /// How much of the screen the front window takes, in percent, remembered for each monitor.
 enum WidthSettings {
-    static let range = 51...99
+    static let range = 60...95
     private static let key = "widthByMonitor"
     private static var defaults: UserDefaults { .standard }
 

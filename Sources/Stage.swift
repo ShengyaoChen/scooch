@@ -1,15 +1,15 @@
 import AppKit
 import ApplicationServices
 
-enum Side { case left, right
-    var opposite: Side { self == .left ? .right : .left }
-}
+/// In order across the screen.
+enum Side: Int, CaseIterable { case left, middle, right }
 
-/// A left and a right slot on one monitor, each holding an almost full-width window.
+/// Left, middle and right slots on one monitor, each holding an almost full-width window.
+/// Two filled slots, any two, are enough.
 /// Every monitor, and every Desktop on it, can have its own stage.
-/// The two sit side by side like one long strip of film, wider than the screen: the front
-/// window is fully visible and the other is pushed off its edge until only a strip shows.
-/// Clicking that strip slides the film the other way.
+/// The windows sit side by side like one long strip of film, wider than the screen: the front
+/// window is fully visible and its neighbours are pushed off the edges until only strips show.
+/// Clicking a strip slides the film until that window is fully visible.
 final class Stage {
     struct Slot {
         let window: Window
@@ -46,7 +46,14 @@ final class Stage {
     deinit { stopObserving() }
 
     var isEmpty: Bool { slots.isEmpty }
-    var isPaired: Bool { slots.count == 2 }
+    var isPaired: Bool { slots.count >= 2 }
+    /// The filled slots from left to right.
+    var sides: [Side] { Side.allCases.filter { slots[$0] != nil } }
+    /// The other filled slots, nearest to the front one first.
+    private var othersByDistance: [Side] {
+        guard let f = sides.firstIndex(of: front) else { return sides }
+        return sides.enumerated().filter { $0.offset != f }.sorted { abs($0.offset - f) < abs($1.offset - f) }.map(\.element)
+    }
     func side(of id: CGWindowID) -> Side? { slots.first { $0.value.window.id == id }?.key }
 
     // MARK: Filling and emptying slots
@@ -77,11 +84,11 @@ final class Stage {
         onChange?()
     }
 
-    /// Empties a window's slot without moving it. The other window slides fully into view.
+    /// Empties a window's slot without moving it. If it was in front, a neighbour slides fully into view.
     @discardableResult
     func remove(_ id: CGWindowID) -> Slot? {
         guard let side = side(of: id), let slot = slots.removeValue(forKey: side) else { return nil }
-        front = side.opposite
+        if side == front || slots.count == 1 { front = slots[.middle] != nil ? .middle : sides.first ?? .left }
         settledSizes[id] = nil
         arrange()
         observe()
@@ -89,7 +96,7 @@ final class Stage {
         return slot
     }
 
-    /// Empties both slots and puts the windows back where they were.
+    /// Empties all slots and puts the windows back where they were.
     func restoreAll() {
         stopFollowing()
         let old = slots.values
@@ -120,8 +127,12 @@ final class Stage {
 
     static func frame(for side: Side, in area: CGRect, strip: CGFloat) -> CGRect {
         let gap = (area.width * strip).rounded()
-        return CGRect(x: side == .left ? area.minX : area.minX + gap, y: area.minY,
-                      width: area.width - gap, height: area.height)
+        let x: CGFloat = switch side {
+        case .left: 0
+        case .middle: (gap / 2).rounded()
+        case .right: gap
+        }
+        return CGRect(x: area.minX + x, y: area.minY, width: area.width - gap, height: area.height)
     }
 
     func setStrip(_ value: CGFloat) {
@@ -144,37 +155,38 @@ final class Stage {
 
     private var frontWidth: CGFloat { Stage.frame(for: front, in: area, strip: strip).width }
 
-    /// One step of a width change. Only the front window is resized; the other keeps its size
-    /// and just follows the edge. Each order of moves hides a mismatch behind the front window
+    /// One step of a width change. Only the front window is resized; the others keep their size
+    /// and just follow its edges. Each order of moves hides a mismatch behind the front window
     /// or off the screen, where it doesn't show as a gap.
     private func resizeFront(from old: CGFloat, to new: CGFloat) {
         guard let window = slots[front]?.window else { return }
         pauseAppAnimations()
-        let x = front == .left ? area.minX : area.maxX - new
+        let x = frontX(width: new)
         func resize() {
             let size = { window.setSize(CGSize(width: new, height: self.area.height)) }
-            let move = { if self.front == .right { window.setPosition(CGPoint(x: x, y: self.area.minY)) } }
+            let move = { if self.front != .left { window.setPosition(CGPoint(x: x, y: self.area.minY)) } }
             if new > old { size(); move() } else { move(); size() }
         }
         func follow() {
-            guard let other = slots[front.opposite]?.window else { return }
             settledSizes[window.id] = CGSize(width: new, height: area.height)
-            if let to = positions()[front.opposite] { other.setPosition(to) }
+            let targets = positions()
+            for side in othersByDistance { if let to = targets[side] { slots[side]?.window.setPosition(to) } }
         }
         if new > old { resize(); follow() } else { follow(); resize() }
     }
 
-    /// The front window has its new width. Now resize the other one, with its visible edge
+    /// The front window has its new width. Now resize the others, with their visible edges
     /// tucked behind the front window meanwhile.
     private func finishResize() {
         follower = nil
         if let window = slots[front]?.window { settledSizes[window.id] = nil; fitSize(window, front) }
-        if let other = slots[front.opposite]?.window, let old = other.frame {
+        for side in othersByDistance {
+            guard let other = slots[side]?.window, let old = other.frame else { continue }
             let shrinking = old.width - frontWidth
-            if front == .right, shrinking > 0 { other.setPosition(CGPoint(x: old.minX + shrinking, y: old.minY)) }
+            if side.rawValue < front.rawValue, shrinking > 0 { other.setPosition(CGPoint(x: old.minX + shrinking, y: old.minY)) }
             settledSizes[other.id] = nil
-            fitSize(other, front.opposite)
-            if let to = positions()[front.opposite] { other.setPosition(to) }
+            fitSize(other, side)
+            if let to = positions()[side] { other.setPosition(to) }
         }
         arrange() // corrects anything an app refused
     }
@@ -206,7 +218,7 @@ final class Stage {
         move(to: now, strip: strip)
     }
 
-    /// Sizes both windows, then slides them to where they belong.
+    /// Sizes the windows, then slides them to where they belong.
     func arrange() {
         stopFollowing()
         slide?.stop()
@@ -255,44 +267,70 @@ final class Stage {
         settledSizes[w.id] = w.frame?.size
     }
 
+    /// Where the front window's left edge goes: against its side of the screen, or centred.
+    private func frontX(width: CGFloat) -> CGFloat {
+        switch front {
+        case .left: area.minX
+        case .middle: (area.midX - width / 2).rounded()
+        case .right: area.maxX - width
+        }
+    }
+
     /// Where each window's top-left corner belongs. Uses real widths, so the windows
     /// still touch when an app refuses the size we asked for.
     private func positions() -> [Side: CGPoint] {
-        let minimumStrip = area.width * strip / 2
         func width(_ side: Side) -> CGFloat { slots[side].flatMap { settledSizes[$0.window.id]?.width } ?? 0 }
-        var leftX = area.minX, rightX = area.maxX - width(.right)
-        if isPaired {
-            // Never push a window onto a neighbouring monitor: there it stays put, behind the front one.
-            if front == .left, !display.hasNeighbour(on: .right) {
-                rightX = min(area.minX + width(.left), area.maxX - minimumStrip)
-            } else if front == .right, !display.hasNeighbour(on: .left) {
-                leftX = max(rightX, area.minX + minimumStrip) - width(.left)
-            }
+        let sides = sides
+        guard let f = sides.firstIndex(of: front) else { return [:] }
+        var x = [front: frontX(width: width(front))]
+        // At least this much of a neighbour stays visible. One further away hides behind that
+        // neighbour's strip, because macOS won't reliably move a window off the screen entirely.
+        let shown = area.width * strip / (front == .middle ? 4 : 2), hidden: CGFloat = 8
+        // Never push a window onto a neighbouring monitor: there it stays put, behind the front one.
+        let tuckRight = display.hasNeighbour(on: .right), tuckLeft = display.hasNeighbour(on: .left)
+        for i in sides.indices.dropFirst(f + 1) {
+            let before = sides[i - 1], touching = x[before]! + width(before)
+            x[sides[i]] = tuckRight ? area.maxX - width(sides[i]) : min(touching, area.maxX - (i == f + 1 ? shown : hidden))
         }
-        return [.left: CGPoint(x: leftX, y: area.minY), .right: CGPoint(x: rightX, y: area.minY)]
+        for i in sides.indices.prefix(f).reversed() {
+            let touching = x[sides[i + 1]]!
+            x[sides[i]] = tuckLeft ? area.minX : max(touching, area.minX + (i == f - 1 ? shown : hidden)) - width(sides[i])
+        }
+        return x.mapValues { CGPoint(x: $0, y: area.minY) }
     }
 
-    /// If an unrelated window is covering the partner, lift the partner to just behind `front`.
-    private func keepTogether(front: Window) {
-        guard let side = side(of: front.id), let partner = slots[side.opposite]?.window else { return }
+    /// Keeps our windows stacked right behind `front`, nearest first: lifts them if an unrelated
+    /// window, or one of ours from further along, is covering another.
+    private func keepTogether(front window: Window) {
+        guard side(of: window.id) == front else { return }
         let stack = StackEntry.current()
-        guard let i = stack.firstIndex(where: { $0.id == partner.id }) else { return } // other Space or minimized
-        let covered = stack[..<i].contains { $0.id != front.id && $0.frame.intersects(stack[i].frame) }
+        // Ones missing from the stack are minimized or on another Desktop.
+        let others = othersByDistance.compactMap { side in slots[side]?.window }.filter { w in stack.contains { $0.id == w.id } }
+        var allowed: Set<CGWindowID> = [window.id]
+        var covered = false
+        for (n, w) in others.enumerated() {
+            let i = stack.firstIndex { $0.id == w.id }!
+            // With the middle in front, left and right are equally near and don't overlap.
+            let peers = front == .middle ? Set(others.map(\.id)) : Set(others[..<n].map(\.id))
+            allowed.formUnion(peers)
+            if stack[..<i].contains(where: { !allowed.contains($0.id) && $0.frame.intersects(stack[i].frame) }) { covered = true }
+        }
         guard covered else { return }
-        partner.raise()
-        front.focus()
+        for w in others.reversed() { w.raise() }
+        window.focus()
     }
 
-    /// Slides to whichever of the two windows has focus. While the mouse is down this waits
+    /// Slides to whichever of the windows has focus. While the mouse is down this waits
     /// (DragPairing calls again on release), so a window never moves mid-click or mid-drag.
     func followFocus() {
         guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
         releaseTiledWindows()
         guard isPaired,
               let w = Window.focused, let side = side(of: w.id) else { return }
-        keepTogether(front: w)
-        guard side != front else { return }
+        let changed = side != front
         front = side
+        keepTogether(front: w)
+        guard changed else { return }
         onChange?() // before the slide, so it doesn't cost a frame
         arrange()
     }
@@ -367,17 +405,18 @@ final class Stage {
     }
 
     /// Many apps hide a closed window instead of destroying it, and a quit app may send nothing.
-    /// If one window is on screen and its partner is neither listed by its app nor hidden
-    /// with it, the partner was closed or moved to another Desktop. Two checks in a row rule
+    /// If one window is on screen and another is neither listed by its app nor hidden
+    /// with it, that one was closed or moved to another Desktop. Two checks in a row rule
     /// out glitches while switching Desktops.
     private func checkForClosedWindow() {
-        guard let l = slots[.left]?.window, let r = slots[.right]?.window else { return }
+        guard isPaired else { return }
         let onScreen = Set(StackEntry.current().map(\.id))
-        let closed = [(l, r), (r, l)].first { w, partner in
-            !onScreen.contains(w.id) && onScreen.contains(partner.id)
+        let windows = sides.compactMap { slots[$0]?.window }
+        let closed = !windows.contains { onScreen.contains($0.id) } ? nil : windows.first { w in
+            !onScreen.contains(w.id)
                 && NSRunningApplication(processIdentifier: w.pid)?.isHidden != true
                 && !w.isMinimized && !Window.all(of: w.pid).contains(w)
-        }?.0
+        }
         missedChecks = closed == nil ? 0 : missedChecks + 1
         if let closed, missedChecks >= 2, let slot = remove(closed.id), closed.frame != nil {
             NSLog("Scooch: released a window that was closed or moved to another Desktop")
