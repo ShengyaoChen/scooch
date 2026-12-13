@@ -63,6 +63,13 @@ You can also:
 ## Get it
 
 1. Download the DMG from the [Releases page](../../releases) and drag Scooch to Applications.
+   Or use [Homebrew](https://brew.sh):
+
+   ```sh
+   brew tap ShengyaoChen/scooch https://github.com/ShengyaoChen/scooch
+   brew install --cask shengyaochen/scooch/scooch
+   ```
+
 2. Open it. macOS will block it the first time, because this beta isn't notarized by Apple.
    Go to **System Settings > Privacy & Security** and click **Open Anyway**.
 3. Turn Scooch on under **System Settings > Privacy & Security > Accessibility**. That's the
