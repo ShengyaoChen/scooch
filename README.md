@@ -1,4 +1,4 @@
-<img src="Icon/A.png" width="128" alt="Scooch icon">
+<img src="Icon/Scooch.png" width="128" alt="Scooch icon">
 
 # Scooch
 
@@ -21,7 +21,7 @@ Option-drags are left to macOS's own window tiling.
 
 ## Build
 
-Needs macOS 14 or later and Xcode.
+Needs macOS 14 or later and Xcode 26 or later.
 
 ```sh
 ./build.sh                                  # makes Scooch.app here

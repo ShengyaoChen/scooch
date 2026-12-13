@@ -5,7 +5,9 @@ cd "${0:A:h}"
 app=Scooch.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp Icon/Scooch.icns "$app/Contents/Resources/"
+# Makes the Liquid Glass icon, and a regular one for versions of macOS before 26.
+xcrun actool Icon/Scooch.icon --compile "$app/Contents/Resources" --app-icon Scooch --platform macosx \
+  --minimum-deployment-target 14.0 --output-partial-info-plist /dev/null --errors --warnings > /dev/null
 cp Info.plist "$app/Contents/Info.plist"
 swiftc -O -swift-version 5 -target "$(uname -m)-apple-macosx14.0" Sources/*.swift -o "$app/Contents/MacOS/Scooch"
 

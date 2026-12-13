@@ -5,6 +5,7 @@
 	<key>CFBundleName</key><string>Scooch</string>
 	<key>CFBundleExecutable</key><string>Scooch</string>
 	<key>CFBundleIconFile</key><string>Scooch</string>
+	<key>CFBundleIconName</key><string>Scooch</string>
 	<key>CFBundleIdentifier</key><string>local.duet.windowpair</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>1.0</string>
