@@ -1,0 +1,334 @@
+import AppKit
+import ApplicationServices
+
+enum Side { case left, right
+    var opposite: Side { self == .left ? .right : .left }
+}
+
+/// A left and a right slot on one monitor, each holding an almost full-width window.
+/// Every monitor, and every Desktop on it, can have its own stage.
+/// The two sit side by side like one long strip of film, wider than the screen: the front
+/// window is fully visible and the other is pushed off its edge until only a strip shows.
+/// Clicking that strip slides the film the other way.
+final class Stage {
+    struct Slot {
+        let window: Window
+        let originalFrame: CGRect
+    }
+
+    private(set) var display: Display
+    /// The monitor the pair was made on. It goes back there if that was only gone for a while.
+    private let home: String
+    private var area: CGRect { display.area }
+    private(set) var slots: [Side: Slot] = [:]
+    private(set) var front: Side = .left
+    private(set) var slide: Slide?
+    var onChange: (() -> Void)?
+
+    private var strip: CGFloat
+    /// The size each window ended up with, which may not be the size we asked for.
+    private var settledSizes: [CGWindowID: CGSize] = [:]
+    /// Apps whose own move animations are switched off until the current slide ends.
+    private var pausedApps: Set<pid_t> = []
+    private var observers: [AXObserver] = []
+    private var activation: NSObjectProtocol?
+    private var closeCheck: Timer?
+    private var missedChecks = 0
+
+    /// `strip` is the fraction of the area the background window keeps visible.
+    init(display: Display, strip: CGFloat) {
+        self.display = display
+        self.home = display.uuid
+        self.strip = strip
+    }
+
+    deinit { stopObserving() }
+
+    var isEmpty: Bool { slots.isEmpty }
+    var isPaired: Bool { slots.count == 2 }
+    func side(of id: CGWindowID) -> Side? { slots.first { $0.value.window.id == id }?.key }
+
+    // MARK: Filling and emptying slots
+
+    /// Puts a window in a slot. If it came from this stage's other slot, the two trade places;
+    /// otherwise whatever was in the slot goes back to where it used to be.
+    func place(_ window: Window, originalFrame: CGRect, on side: Side) {
+        let previousSide = self.side(of: window.id)
+        let slot = previousSide.flatMap { slots[$0] } ?? Slot(window: window, originalFrame: originalFrame)
+        let occupant = slots[side]
+        slots[side] = slot
+        if let previousSide, previousSide != side {
+            slots[previousSide] = occupant
+        } else if previousSide == nil, let occupant {
+            restore(occupant)
+        }
+        front = side
+        window.focus()
+        keepTogether(front: window)
+        arrange()
+        observe()
+        // Once things settle, tidy up, unless macOS tiled the window after all: then it wins.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Slide.speed.duration + 0.25) { [weak self] in
+            guard let self, self.slide == nil else { return }
+            self.releaseTiledWindows()
+            self.arrange()
+        }
+        onChange?()
+    }
+
+    /// Empties a window's slot without moving it. The other window slides fully into view.
+    @discardableResult
+    func remove(_ id: CGWindowID) -> Slot? {
+        guard let side = side(of: id), let slot = slots.removeValue(forKey: side) else { return nil }
+        front = side.opposite
+        settledSizes[id] = nil
+        arrange()
+        observe()
+        onChange?()
+        return slot
+    }
+
+    /// Empties both slots and puts the windows back where they were.
+    func restoreAll() {
+        let old = slots.values
+        slots = [:]
+        settledSizes = [:]
+        slide?.stop()
+        slide = nil
+        stopObserving()
+        for slot in old { restore(slot) }
+        resumeAppAnimations()
+        onChange?()
+    }
+
+    /// Puts a window back where it was before it was paired.
+    private func restore(_ slot: Slot) {
+        var frame = slot.originalFrame
+        let reachable = Display.all.contains {
+            let visible = $0.area.intersection(frame)
+            return !visible.isNull && visible.width >= 100 && visible.height >= 50
+        }
+        if !reachable { // its monitor has been unplugged
+            frame.origin = CGPoint(x: area.midX - frame.width / 2, y: max(area.minY, area.midY - frame.height / 2))
+        }
+        slot.window.setFrame(frame)
+    }
+
+    // MARK: Layout
+
+    static func frame(for side: Side, in area: CGRect, strip: CGFloat) -> CGRect {
+        let gap = (area.width * strip).rounded()
+        return CGRect(x: side == .left ? area.minX : area.minX + gap, y: area.minY,
+                      width: area.width - gap, height: area.height)
+    }
+
+    func setStrip(_ value: CGFloat) {
+        guard value != strip else { return }
+        strip = value
+        settledSizes = [:]
+        arrange()
+    }
+
+    /// Where this pair belongs among the connected monitors, if its own is one of them.
+    func ownDisplay(in displays: [Display]) -> Display? {
+        displays.first { $0.uuid == home } ?? displays.first { $0.id == display.id }
+    }
+
+    /// Moves the pair to another monitor, or refits it after this one changed.
+    func move(to display: Display, strip: CGFloat) {
+        self.display = display
+        self.strip = strip
+        settledSizes = [:]
+        arrange()
+    }
+
+    /// Refits if the Dock, menu bar or resolution changed the usable area.
+    private func refitIfAreaChanged() {
+        guard slide == nil, NSEvent.pressedMouseButtons & 1 == 0,
+              let now = Display.all.first(where: { $0.id == display.id }), now != display else { return }
+        move(to: now, strip: strip)
+    }
+
+    /// Sizes both windows, then slides them to where they belong.
+    func arrange() {
+        slide?.stop()
+        slide = nil
+        pauseAppAnimations()
+        for (side, slot) in slots { fitSize(slot.window, side) }
+        let targets = positions()
+        let moves = slots.compactMap { side, slot -> Slide.Move? in
+            guard let from = slot.window.frame?.origin, let to = targets[side],
+                  abs(from.x - to.x) > 1 || abs(from.y - to.y) > 1 else { return nil }
+            return Slide.Move(window: slot.window, from: from, to: to, trails: side != front)
+        }
+        guard !moves.isEmpty else { resumeAppAnimations(); return }
+        // Checked every step: whatever turned it on may do so again when the app becomes active.
+        let new = Slide(moves, on: display.screen, beforeStep: { [weak self] in self?.pauseAppAnimations() }, completion: { [weak self] in
+            self?.slide = nil
+            self?.resumeAppAnimations()
+        })
+        slide = new
+        new.start()
+    }
+
+    func finishSlide() { slide?.finish() }
+
+    private func pauseAppAnimations() {
+        for pid in Set(slots.values.map(\.window.pid)) where Window.enhancedUI(of: pid) {
+            Window.setEnhancedUI(false, of: pid)
+            pausedApps.insert(pid)
+        }
+    }
+
+    private func resumeAppAnimations() {
+        for pid in pausedApps { Window.setEnhancedUI(true, of: pid) }
+        pausedApps = []
+    }
+
+    private func fitSize(_ w: Window, _ side: Side) {
+        let target = Stage.frame(for: side, in: area, strip: strip)
+        guard let now = w.frame?.size else { return }
+        if let settled = settledSizes[w.id], now.isClose(to: settled) { return }
+        if !now.isClose(to: target.size) {
+            w.setSize(target.size)
+            // Growing can be refused part-way off screen, so try again from the window's own edge.
+            if let got = w.frame?.size, !got.isClose(to: target.size) { w.setFrame(target) }
+        }
+        settledSizes[w.id] = w.frame?.size
+    }
+
+    /// Where each window's top-left corner belongs. Uses real widths, so the windows
+    /// still touch when an app refuses the size we asked for.
+    private func positions() -> [Side: CGPoint] {
+        let minimumStrip = area.width * strip / 2
+        func width(_ side: Side) -> CGFloat { slots[side].flatMap { settledSizes[$0.window.id]?.width } ?? 0 }
+        var leftX = area.minX, rightX = area.maxX - width(.right)
+        if isPaired {
+            // Never push a window onto a neighbouring monitor: there it stays put, behind the front one.
+            if front == .left, !display.hasNeighbour(on: .right) {
+                rightX = min(area.minX + width(.left), area.maxX - minimumStrip)
+            } else if front == .right, !display.hasNeighbour(on: .left) {
+                leftX = max(rightX, area.minX + minimumStrip) - width(.left)
+            }
+        }
+        return [.left: CGPoint(x: leftX, y: area.minY), .right: CGPoint(x: rightX, y: area.minY)]
+    }
+
+    /// If an unrelated window is covering the partner, lift the partner to just behind `front`.
+    private func keepTogether(front: Window) {
+        guard let side = side(of: front.id), let partner = slots[side.opposite]?.window else { return }
+        let stack = StackEntry.current()
+        guard let i = stack.firstIndex(where: { $0.id == partner.id }) else { return } // other Space or minimized
+        let covered = stack[..<i].contains { $0.id != front.id && $0.frame.intersects(stack[i].frame) }
+        guard covered else { return }
+        partner.raise()
+        front.focus()
+    }
+
+    /// Slides to whichever of the two windows has focus. While the mouse is down this waits
+    /// (DragPairing calls again on release), so a window never moves mid-click or mid-drag.
+    func followFocus() {
+        guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        releaseTiledWindows()
+        guard isPaired,
+              let w = Window.focused, let side = side(of: w.id) else { return }
+        keepTogether(front: w)
+        guard side != front else { return }
+        front = side
+        onChange?() // before the slide, so it doesn't cost a frame
+        arrange()
+    }
+
+    // MARK: Observing
+
+    private func observe() {
+        stopObserving()
+        guard !slots.isEmpty else { return }
+        activation = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.followFocus() }
+
+        let callback: AXObserverCallback = { _, _, name, context in
+            let stage = Unmanaged<Stage>.fromOpaque(context!).takeUnretainedValue()
+            // Deferred: handling this can release the observer that is calling us.
+            DispatchQueue.main.async { [weak stage] in
+                if name as String == kAXUIElementDestroyedNotification {
+                    stage?.removeDestroyedWindows()
+                } else {
+                    stage?.followFocus()
+                }
+            }
+        }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        for w in slots.values.map(\.window) {
+            var observer: AXObserver?
+            guard AXObserverCreate(w.pid, callback, &observer) == .success, let observer else { continue }
+            AXObserverAddNotification(observer, w.element, kAXUIElementDestroyedNotification as CFString, context)
+            AXObserverAddNotification(observer, AXUIElementCreateApplication(w.pid),
+                                      kAXFocusedWindowChangedNotification as CFString, context)
+            CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+            observers.append(observer)
+        }
+
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in 
+            self?.releaseTiledWindows()
+            self?.refitIfAreaChanged()
+            self?.checkForClosedWindow()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        closeCheck = timer
+    }
+
+    private func stopObserving() {
+        if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
+        activation = nil
+        for o in observers {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), .commonModes)
+        }
+        observers = []
+        closeCheck?.invalidate()
+        closeCheck = nil
+        missedChecks = 0
+    }
+
+    /// If macOS tiled one of our windows (shortcut, menu, green button), let go of it as it is.
+    func releaseTiledWindows() {
+        guard slide == nil, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        // Read afresh: the Dock may have appeared or gone since the pair was made.
+        let usable = Display.all.first { $0.id == display.id }?.area ?? area
+        for w in slots.values.map(\.window) {
+            guard let f = w.frame, let settled = settledSizes[w.id], !f.size.isClose(to: settled),
+                  MacTiling.isTile(f, in: usable) else { continue }
+            NSLog("Scooch: released a window tiled by macOS")
+            remove(w.id)
+        }
+    }
+
+    private func removeDestroyedWindows() {
+        for w in slots.values.map(\.window) where w.frame == nil { remove(w.id) }
+    }
+
+    /// Many apps hide a closed window instead of destroying it, and a quit app may send nothing.
+    /// If one window is on screen and its partner is neither listed by its app nor hidden
+    /// with it, the partner was closed or moved to another Desktop. Two checks in a row rule
+    /// out glitches while switching Desktops.
+    private func checkForClosedWindow() {
+        guard let l = slots[.left]?.window, let r = slots[.right]?.window else { return }
+        let onScreen = Set(StackEntry.current().map(\.id))
+        let closed = [(l, r), (r, l)].first { w, partner in
+            !onScreen.contains(w.id) && onScreen.contains(partner.id)
+                && NSRunningApplication(processIdentifier: w.pid)?.isHidden != true
+                && !w.isMinimized && !Window.all(of: w.pid).contains(w)
+        }?.0
+        missedChecks = closed == nil ? 0 : missedChecks + 1
+        if let closed, missedChecks >= 2, let slot = remove(closed.id), closed.frame != nil {
+            NSLog("Scooch: released a window that was closed or moved to another Desktop")
+            // Still exists, so don't leave it mostly off screen on the other Desktop.
+            restore(slot)
+        }
+    }
+}
+
+extension CGSize {
+    func isClose(to s: CGSize) -> Bool { abs(width - s.width) <= 1 && abs(height - s.height) <= 1 }
+}

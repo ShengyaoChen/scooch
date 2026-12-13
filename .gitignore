@@ -1,0 +1,5 @@
+.DS_Store
+Scooch.app/
+# Design drafts; A.png is the one in use
+Icon/*.png
+!Icon/A.png
