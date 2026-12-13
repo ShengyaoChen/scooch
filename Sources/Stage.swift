@@ -23,6 +23,7 @@ final class Stage {
     private(set) var slots: [Side: Slot] = [:]
     private(set) var front: Side = .left
     private(set) var slide: Slide?
+    private var follower: WidthFollower?
     var onChange: (() -> Void)?
 
     private var strip: CGFloat
@@ -69,7 +70,7 @@ final class Stage {
         observe()
         // Once things settle, tidy up, unless macOS tiled the window after all: then it wins.
         DispatchQueue.main.asyncAfter(deadline: .now() + Slide.speed.duration + 0.25) { [weak self] in
-            guard let self, self.slide == nil else { return }
+            guard let self, self.slide == nil, self.follower == nil else { return }
             self.releaseTiledWindows()
             self.arrange()
         }
@@ -90,6 +91,7 @@ final class Stage {
 
     /// Empties both slots and puts the windows back where they were.
     func restoreAll() {
+        stopFollowing()
         let old = slots.values
         slots = [:]
         settledSizes = [:]
@@ -124,9 +126,64 @@ final class Stage {
 
     func setStrip(_ value: CGFloat) {
         guard value != strip else { return }
+        let old = frontWidth
         strip = value
+        if let follower {
+            follower.target = frontWidth
+        } else if slide != nil || slots[front] == nil {
+            settledSizes = [:]
+            arrange()
+        } else {
+            pauseAppAnimations()
+            let new = WidthFollower(from: old, to: frontWidth, apply: { [weak self] in self?.resizeFront(from: $0, to: $1) },
+                                    completion: { [weak self] in self?.finishResize() })
+            follower = new
+            new.start(on: display.screen)
+        }
+    }
+
+    private var frontWidth: CGFloat { Stage.frame(for: front, in: area, strip: strip).width }
+
+    /// One step of a width change. Only the front window is resized; the other keeps its size
+    /// and just follows the edge. Each order of moves hides a mismatch behind the front window
+    /// or off the screen, where it doesn't show as a gap.
+    private func resizeFront(from old: CGFloat, to new: CGFloat) {
+        guard let window = slots[front]?.window else { return }
+        pauseAppAnimations()
+        let x = front == .left ? area.minX : area.maxX - new
+        func resize() {
+            let size = { window.setSize(CGSize(width: new, height: self.area.height)) }
+            let move = { if self.front == .right { window.setPosition(CGPoint(x: x, y: self.area.minY)) } }
+            if new > old { size(); move() } else { move(); size() }
+        }
+        func follow() {
+            guard let other = slots[front.opposite]?.window else { return }
+            settledSizes[window.id] = CGSize(width: new, height: area.height)
+            if let to = positions()[front.opposite] { other.setPosition(to) }
+        }
+        if new > old { resize(); follow() } else { follow(); resize() }
+    }
+
+    /// The front window has its new width. Now resize the other one, with its visible edge
+    /// tucked behind the front window meanwhile.
+    private func finishResize() {
+        follower = nil
+        if let window = slots[front]?.window { settledSizes[window.id] = nil; fitSize(window, front) }
+        if let other = slots[front.opposite]?.window, let old = other.frame {
+            let shrinking = old.width - frontWidth
+            if front == .right, shrinking > 0 { other.setPosition(CGPoint(x: old.minX + shrinking, y: old.minY)) }
+            settledSizes[other.id] = nil
+            fitSize(other, front.opposite)
+            if let to = positions()[front.opposite] { other.setPosition(to) }
+        }
+        arrange() // corrects anything an app refused
+    }
+
+    private func stopFollowing() {
+        guard let follower else { return }
+        follower.stop()
+        self.follower = nil
         settledSizes = [:]
-        arrange()
     }
 
     /// Where this pair belongs among the connected monitors, if its own is one of them.
@@ -144,13 +201,14 @@ final class Stage {
 
     /// Refits if the Dock, menu bar or resolution changed the usable area.
     private func refitIfAreaChanged() {
-        guard slide == nil, NSEvent.pressedMouseButtons & 1 == 0,
+        guard slide == nil, follower == nil, NSEvent.pressedMouseButtons & 1 == 0,
               let now = Display.all.first(where: { $0.id == display.id }), now != display else { return }
         move(to: now, strip: strip)
     }
 
     /// Sizes both windows, then slides them to where they belong.
     func arrange() {
+        stopFollowing()
         slide?.stop()
         slide = nil
         pauseAppAnimations()
@@ -293,7 +351,7 @@ final class Stage {
 
     /// If macOS tiled one of our windows (shortcut, menu, green button), let go of it as it is.
     func releaseTiledWindows() {
-        guard slide == nil, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        guard slide == nil, follower == nil, NSEvent.pressedMouseButtons & 1 == 0 else { return }
         // Read afresh: the Dock may have appeared or gone since the pair was made.
         let usable = Display.all.first { $0.id == display.id }?.area ?? area
         for w in slots.values.map(\.window) {

@@ -96,3 +96,62 @@ final class Slide: NSObject {
         }
     }
 }
+
+/// Eases a width towards a target that may keep moving, such as a slider being dragged.
+final class WidthFollower: NSObject {
+    var target: CGFloat
+    private var value: CGFloat
+    private let apply: (_ old: CGFloat, _ new: CGFloat) -> Void
+    private let completion: () -> Void
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval?
+    private var steps = 0, worst: CFTimeInterval = 0
+    /// Covers about two thirds of the remaining distance in this time.
+    private let lag: CFTimeInterval = 0.06
+
+    init(from value: CGFloat, to target: CGFloat, apply: @escaping (CGFloat, CGFloat) -> Void, completion: @escaping () -> Void) {
+        self.value = value
+        self.target = target
+        self.apply = apply
+        self.completion = completion
+    }
+
+    func start(on screen: NSScreen?) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let screen = screen ?? NSScreen.main else {
+            finish()
+            return
+        }
+        link = screen.displayLink(target: self, selector: #selector(step))
+        link?.add(to: .main, forMode: .common) // also runs while the menu is open
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    private func move(to new: CGFloat) {
+        let old = value
+        value = new
+        if old.rounded() != new.rounded() { apply(old.rounded(), new.rounded()) }
+    }
+
+    private func finish() {
+        if link != nil { NSLog("Scooch: width followed in %d steps, slowest %.0f ms", steps, worst * 1000) }
+        stop()
+        move(to: target)
+        completion()
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        // From the time that passed, so a slow app drops frames instead of falling behind.
+        let now = link.targetTimestamp
+        let passed = now - (last ?? link.timestamp)
+        last = now
+        guard abs(target - value) > 0.5 else { finish(); return }
+        let began = CACurrentMediaTime()
+        move(to: target + (value - target) * exp(-passed / lag))
+        steps += 1
+        worst = max(worst, CACurrentMediaTime() - began)
+    }
+}

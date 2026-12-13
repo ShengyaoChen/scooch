@@ -5,7 +5,6 @@ final class WidthSlider: NSView {
     let slider: NSSlider
     private let valueLabel = NSTextField(labelWithString: "")
     private let onChange: (Int) -> Void
-    private var pending: Timer?
 
     init(title text: String, percent: Int, onChange: @escaping (Int) -> Void) {
         slider = NSSlider(value: Double(percent), minValue: Double(WidthSettings.range.lowerBound),
@@ -49,13 +48,8 @@ final class WidthSlider: NSView {
         slider.setAccessibilityValueDescription("\(percent) percent")
     }
 
-    /// The number follows the knob at once; the windows follow when it pauses, because
-    /// resizing other apps on every pixel of movement would stutter.
     @objc private func moved() {
         updateLabel()
-        pending?.invalidate()
-        let timer = Timer(timeInterval: 0.12, repeats: false) { [self] _ in onChange(percent) }
-        RunLoop.main.add(timer, forMode: .common) // also runs while the menu is open
-        pending = timer
+        onChange(percent)
     }
 }
