@@ -12,5 +12,6 @@ swiftc -O -swift-version 5 -target "$(uname -m)-apple-macosx14.0" Sources/*.swif
 # A real certificate keeps the Accessibility permission valid across rebuilds.
 # With ad-hoc signing ("-") macOS asks for it again after every build.
 identity=$(security find-identity -v -p codesigning | awk '/Apple Development|Developer ID Application/ {print $2; exit}')
-codesign --force --sign "${identity:--}" "$app"
+# Hardened runtime stops other programs from loading code into Scooch and borrowing its permission.
+codesign --force --options runtime --sign "${identity:--}" "$app"
 echo "Built $PWD/$app"
