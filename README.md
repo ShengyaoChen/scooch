@@ -42,16 +42,3 @@ asks for that permission again after every build.
   behind the front window instead, so there's no full slide in that direction.
 - The bundle ID is still `local.duet.windowpair`, from the app's first name. Changing it would
   reset the Accessibility permission and settings.
-
-## Files
-
-| | |
-|---|---|
-| `Sources/DragPairing.swift` | Follows window drags and fills the slots |
-| `Sources/Stage.swift` | One pair: layout, swapping, letting go |
-| `Sources/Slide.swift` | The animation |
-| `Sources/Window.swift` | Controls other apps' windows through Accessibility |
-| `Sources/MacTiling.swift` | Stays out of the way of macOS tiling |
-| `Sources/main.swift` | Menu and app setup |
-| `Tools/measure.swift` | Measures how smoothly two real apps slide |
-| `Icon/draw.swift` | Draws the app icon |
