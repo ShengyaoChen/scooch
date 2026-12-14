@@ -1,6 +1,6 @@
 cask "scooch" do
-  version "1.0-beta.3"
-  sha256 "84c439ee96d39ef1ecb81c9e4fdb5d4574585d2ff6542220d26e6ab6b719ad65"
+  version "1.0"
+  sha256 "801def5dea1428e15348702256d9b9aea68ce42d111bd858e3b1f1cc3fc928cf"
 
   url "https://github.com/ShengyaoChen/scooch/releases/download/v#{version}/Scooch-#{version}.dmg"
   name "Scooch"
@@ -17,7 +17,7 @@ cask "scooch" do
   zap trash: "~/Library/Preferences/local.duet.windowpair.plist"
 
   caveats <<~EOS
-    This beta isn't notarized by Apple, so macOS blocks it the first time.
+    Scooch isn't notarized by Apple, so macOS blocks it the first time.
     To allow it, open Scooch, then click Open Anyway in
       System Settings > Privacy & Security
 

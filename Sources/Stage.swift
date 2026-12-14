@@ -54,6 +54,10 @@ final class Stage {
         guard let f = sides.firstIndex(of: front) else { return sides }
         return sides.enumerated().filter { $0.offset != f }.sorted { abs($0.offset - f) < abs($1.offset - f) }.map(\.element)
     }
+    /// With three windows and an outer one in front, the one at the opposite end.
+    private var farthest: Side? { sides.count == 3 && front != .middle ? othersByDistance.last : nil }
+    /// How much of the farthest window shows: a sliver, taken out of its neighbour's strip.
+    private var sliver: CGFloat { min(max(area.width * strip / 4, 20), 40).rounded() }
     func side(of id: CGWindowID) -> Side? { slots.first { $0.value.window.id == id }?.key }
 
     // MARK: Filling and emptying slots
@@ -183,7 +187,8 @@ final class Stage {
         for side in othersByDistance {
             guard let other = slots[side]?.window, let old = other.frame else { continue }
             let shrinking = old.width - frontWidth
-            if side.rawValue < front.rawValue, shrinking > 0 { other.setPosition(CGPoint(x: old.minX + shrinking, y: old.minY)) }
+            // The farthest window is above its neighbour, so its edge tucks off the screen instead.
+            if side.rawValue < front.rawValue, side == farthest ? shrinking < 0 : shrinking > 0 { other.setPosition(CGPoint(x: old.minX + shrinking, y: old.minY)) }
             settledSizes[other.id] = nil
             fitSize(other, side)
             if let to = positions()[side] { other.setPosition(to) }
@@ -283,40 +288,51 @@ final class Stage {
         let sides = sides
         guard let f = sides.firstIndex(of: front) else { return [:] }
         var x = [front: frontX(width: width(front))]
-        // At least this much of a neighbour stays visible. One further away hides behind that
-        // neighbour's strip, because macOS won't reliably move a window off the screen entirely.
-        let shown = area.width * strip / (front == .middle ? 4 : 2), hidden: CGFloat = 8
-        // Never push a window onto a neighbouring monitor: there it stays put, behind the front one.
+        // At least this much of a neighbour stays visible, and a sliver of one further away.
+        let shown = max(area.width * strip / (front == .middle ? 4 : 2), farthest == nil ? 0 : sliver * 2)
+        // Never push a window onto a neighbouring monitor: there it stays put, behind the front one,
+        // and makes room for the sliver of one further away.
+        let room = farthest == nil ? 0 : sliver
         let tuckRight = display.hasNeighbour(on: .right), tuckLeft = display.hasNeighbour(on: .left)
         for i in sides.indices.dropFirst(f + 1) {
             let before = sides[i - 1], touching = x[before]! + width(before)
-            x[sides[i]] = tuckRight ? area.maxX - width(sides[i]) : min(touching, area.maxX - (i == f + 1 ? shown : hidden))
+            x[sides[i]] = tuckRight ? area.maxX - width(sides[i]) - (i == f + 1 ? room : 0)
+                : i == f + 1 ? min(touching, area.maxX - shown) : area.maxX - sliver
         }
         for i in sides.indices.prefix(f).reversed() {
             let touching = x[sides[i + 1]]!
-            x[sides[i]] = tuckLeft ? area.minX : max(touching, area.minX + (i == f - 1 ? shown : hidden)) - width(sides[i])
+            x[sides[i]] = tuckLeft ? area.minX + (i == f - 1 ? room : 0)
+                : (i == f - 1 ? max(touching, area.minX + shown) : area.minX + sliver) - width(sides[i])
         }
         return x.mapValues { CGPoint(x: $0, y: area.minY) }
     }
 
-    /// Keeps our windows stacked right behind `front`, nearest first: lifts them if an unrelated
-    /// window, or one of ours from further along, is covering another.
+    /// The windows behind the front one, topmost first. The farthest goes above its neighbour,
+    /// which would cover its sliver, except next to another monitor: there they don't overlap that way.
+    private var othersByStacking: [Side] {
+        guard let farthest, !display.hasNeighbour(on: farthest) else { return othersByDistance }
+        return othersByDistance.reversed()
+    }
+
+    /// Keeps our windows stacked right behind `front`, in order: lifts them if an unrelated
+    /// window is covering one, or if they are in the wrong order.
     private func keepTogether(front window: Window) {
         guard side(of: window.id) == front else { return }
         let stack = StackEntry.current()
         // Ones missing from the stack are minimized or on another Desktop.
-        let others = othersByDistance.compactMap { side in slots[side]?.window }.filter { w in stack.contains { $0.id == w.id } }
-        var allowed: Set<CGWindowID> = [window.id]
-        var covered = false
+        let others = othersByStacking.compactMap { side in slots[side]?.window }.filter { w in stack.contains { $0.id == w.id } }
+        let ours = Set(others.map(\.id))
+        var lowestCovered: Int?
         for (n, w) in others.enumerated() {
             let i = stack.firstIndex { $0.id == w.id }!
-            // With the middle in front, left and right are equally near and don't overlap.
-            let peers = front == .middle ? Set(others.map(\.id)) : Set(others[..<n].map(\.id))
-            allowed.formUnion(peers)
-            if stack[..<i].contains(where: { !allowed.contains($0.id) && $0.frame.intersects(stack[i].frame) }) { covered = true }
+            // With the middle in front, left and right don't overlap, so their order doesn't matter.
+            let allowed = (front == .middle ? ours : Set(others[..<n].map(\.id))).union([window.id])
+            if stack[..<i].contains(where: {
+                !allowed.contains($0.id) && (ours.contains($0.id) || $0.frame.intersects(stack[i].frame))
+            }) { lowestCovered = n }
         }
-        guard covered else { return }
-        for w in others.reversed() { w.raise() }
+        guard let lowestCovered else { return }
+        for w in others[...lowestCovered].reversed() { w.raise() }
         window.focus()
     }
 

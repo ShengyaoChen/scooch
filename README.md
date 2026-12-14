@@ -36,7 +36,10 @@ away from the top.
 Drag it to the top middle, just below the menu bar. Now you have a strip on each side: click
 right to scooch right, click left to scooch left.
 
-<img src="docs/three.gif" width="700" alt="Dropping a third window at the top middle, then clicking the strips to slide between left, middle and right">
+On the left or right window, the one at the far end still peeks out as a thin sliver at the edge.
+Click it to jump straight there.
+
+<img src="docs/three.gif" width="700" alt="Dropping a third window at the top middle, then clicking the strips to slide between them, including straight from one end to the other">
 
 ### 4. Make it yours
 
@@ -70,10 +73,10 @@ You can also:
    brew install --cask shengyaochen/scooch/scooch
    ```
 
-2. Open it. macOS will block it the first time, because this beta isn't notarized by Apple.
+2. Open it. macOS will block it the first time, because Scooch isn't notarized by Apple.
    Go to **System Settings > Privacy & Security** and click **Open Anyway**.
 3. Turn Scooch on under **System Settings > Privacy & Security > Accessibility**. That's the
    permission macOS requires before an app can move other apps' windows.
 
-You'll need an Apple silicon Mac with macOS 14 or later. It's still a beta, and so far it's only
-been tested on macOS 27.
+You'll need an Apple silicon Mac with macOS 14 or later. So far it's only been
+tested on macOS 27.
