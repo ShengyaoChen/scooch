@@ -1,6 +1,6 @@
 cask "scooch" do
-  version "1.0"
-  sha256 "801def5dea1428e15348702256d9b9aea68ce42d111bd858e3b1f1cc3fc928cf"
+  version "1.1"
+  sha256 "c897c805bce48b8a53b79f1a0d946ef3aa58361e9564776deb7266fa4be798db"
 
   url "https://github.com/ShengyaoChen/scooch/releases/download/v#{version}/Scooch-#{version}.dmg"
   name "Scooch"

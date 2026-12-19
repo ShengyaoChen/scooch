@@ -41,7 +41,12 @@ Click it to jump straight there.
 
 <img src="docs/three.gif" width="700" alt="Dropping a third window at the top middle, then clicking the strips to slide between them, including straight from one end to the other">
 
-### 4. Make it yours
+### 4. Just want it big? Hold Command
+
+Hold **Command** while you drop a window in one of those spots, or anywhere along the left or right
+edge. It gets the same size and place, but it isn't paired, so nothing slides around.
+
+### 5. Make it yours
 
 Click the menu bar icon and drag the **Width** slider to choose how much room the front window
 gets, anywhere from 60% to 95%. Your windows follow along as you drag.
@@ -60,7 +65,7 @@ You can also:
 
 - **Several Desktops?** Each one can have its own set of windows.
 - **Several monitors?** Each one gets its own set and its own width.
-- **Like macOS window snapping?** Keep it. Scooch leaves the screen edges to macOS.
+- **Like macOS window snapping?** Keep it. Scooch leaves the screen edges to macOS, unless you hold Command.
 - **Private.** Scooch never goes online, and it doesn't record your screen or what you type.
 
 ## Get it

@@ -1,7 +1,8 @@
 import AppKit
 
 /// Turns window drags into pairs: dropping a window in the top-left, top-middle or top-right
-/// zone puts it in that slot, and dragging it back out frees it.
+/// zone puts it in that slot, and dragging it back out frees it. With Command held, the window
+/// gets the same size and place, but isn't paired.
 /// All points use the Accessibility coordinate space (origin top-left of the primary display).
 final class DragPairing {
     /// Each zone is this fraction of the screen's width, and the corner ones also of its height.
@@ -31,6 +32,7 @@ final class DragPairing {
     private var tiling = MacTiling()
     var readTiling: () -> MacTiling = MacTiling.current
     var optionDown: () -> Bool = { NSEvent.modifierFlags.contains(.option) }
+    var commandDown: () -> Bool = { NSEvent.modifierFlags.contains(.command) }
     private var monitor: Any?
     private var displayObserver: NSObjectProtocol?
     private var displayUpdate: DispatchWorkItem?
@@ -117,7 +119,8 @@ final class DragPairing {
 
     func mouseDragged(to point: CGPoint) {
         guard drag != nil else { return }
-        if !macOSClaims(point), let (side, display) = dropTarget(at: point), isMovingWindow(to: point) {
+        let target = commandDown() ? snapTarget(at: point) : macOSClaims(point) ? nil : dropTarget(at: point)
+        if let (side, display) = target, isMovingWindow(to: point) {
             preview.show(Stage.frame(for: side, in: display.area, strip: strip(display)))
         } else {
             preview.hide()
@@ -129,12 +132,13 @@ final class DragPairing {
         guard let drag else { followFocusSoon(); return }
         let moved = isMovingWindow(to: point)
         let pressedOnly = hypot(point.x - drag.startPoint.x, point.y - drag.startPoint.y) <= 3
-        let claimed = macOSClaims(point)
+        let snap = moved && commandDown() ? snapTarget(at: point) : nil
+        let claimed = snap == nil && macOSClaims(point)
         let target = moved && !claimed ? dropTarget(at: point) : nil
         self.drag = nil
         if moved {
             NSLog("Scooch: window dragged to %@, %@", NSStringFromPoint(point),
-                  claimed ? "left to macOS" : target.map { "\($0.0) slot" } ?? "no slot")
+                  snap.map { "\($0.0) without pairing" } ?? (claimed ? "left to macOS" : target.map { "\($0.0) slot" } ?? "no slot"))
         }
         let current = stages.first { $0.side(of: drag.id) != nil }
         // Let the app finish its own drag handling before moving its window.
@@ -144,6 +148,10 @@ final class DragPairing {
                 self.stages.forEach { $0.followFocus() }
                 // Undo a nudge. Not after a plain click: that may have been a macOS tiling command.
                 if let current, current.slide == nil, !pressedOnly { current.arrange() }
+            } else if let (side, display) = snap {
+                current?.remove(drag.id)
+                self.cleanUp()
+                self.snap(drag, to: side, of: display)
             } else if claimed {
                 // macOS is tiling this window. Let go of it and don't touch its size.
                 current?.remove(drag.id)
@@ -165,6 +173,15 @@ final class DragPairing {
     private func macOSClaims(_ point: CGPoint) -> Bool {
         guard let display = Display.at(point) else { return false }
         return tiling.claims(point, screen: display.full, area: display.area, optionDown: optionDown())
+    }
+
+    /// Where a window dropped with Command held would go: the usual zones, plus the side edges all the way down.
+    private func snapTarget(at point: CGPoint) -> (Side, Display)? {
+        if let target = dropTarget(at: point) { return target }
+        guard let display = Display.at(point) else { return nil }
+        if point.x <= display.full.minX + MacTiling.edgeMargin { return (.left, display) }
+        if point.x >= display.full.maxX - MacTiling.edgeMargin { return (.right, display) }
+        return nil
     }
 
     /// Where the dragged window would go if dropped now. Either the pointer is in a zone,
@@ -235,6 +252,35 @@ final class DragPairing {
         if let current, current !== stage, let slot = current.remove(drag.id) { original = slot.originalFrame }
         stage.place(window, originalFrame: original, on: side)
         cleanUp()
+    }
+
+    /// Gives a window the size and place of a front window, without pairing it.
+    private func snap(_ drag: Drag, to side: Side, of display: Display) {
+        guard let window = Window.all(of: drag.pid).first(where: { $0.id == drag.id }), window.isStandard
+        else { return }
+        let target = Stage.frame(for: side, in: display.area, strip: strip(display))
+        let animates = Window.enhancedUI(of: drag.pid)
+        if animates { Window.setEnhancedUI(false, of: drag.pid) }
+        window.focus() // dragging with Command leaves a background window behind the others
+        var settled: CGRect?
+        // macOS may tile the window on the same drop, a moment later. Keep ours for a second.
+        func keep(_ checks: Int) {
+            // A new press means someone wants to move it, but not before it has been placed once.
+            guard checks > 0, settled == nil || NSEvent.pressedMouseButtons & 1 == 0, let now = window.frame else {
+                if animates { Window.setEnhancedUI(true, of: drag.pid) }
+                return
+            }
+            if now != settled {
+                window.setFrame(target)
+                // An app can refuse the size. Still line up with the right edge of the screen.
+                if side == .right, let got = window.frame, abs(got.maxX - target.maxX) > 1 {
+                    window.setPosition(CGPoint(x: target.maxX - got.width, y: target.minY))
+                }
+                settled = window.frame
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { keep(checks - 1) }
+        }
+        keep(20)
     }
 
     /// Frees a window that was dragged out of its slot, giving it back its old size under the cursor.
