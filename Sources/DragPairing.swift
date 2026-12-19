@@ -5,9 +5,10 @@ import AppKit
 /// gets the same size and place, but isn't paired.
 /// All points use the Accessibility coordinate space (origin top-left of the primary display).
 final class DragPairing {
-    /// Each zone is this fraction of the screen's width, and the corner ones also of its height.
-    static let zoneSize: CGFloat = 0.2
-    /// The middle zone is lower, because windows are often just moved around there.
+    /// Each zone is this fraction of the screen's width.
+    static let zoneWidth: CGFloat = 0.2
+    /// And these fractions of its height. The middle zone is shorter, because windows are often just moved around there.
+    static let cornerZoneHeight: CGFloat = 0.15
     static let middleZoneHeight: CGFloat = 0.1
     /// Shorter drags are treated as clicks with a shaky hand.
     private let minimumDrag: CGFloat = 40
@@ -192,10 +193,10 @@ final class DragPairing {
         guard let display = Display.at(point) else { return nil }
         let full = display.full
         let inMiddle = point.y <= full.minY + full.height * DragPairing.middleZoneHeight
-            && abs(point.x - full.midX) <= full.width * DragPairing.zoneSize / 2
+            && abs(point.x - full.midX) <= full.width * DragPairing.zoneWidth / 2
         let middle: (Side, Display)? = inMiddle ? (.middle, display) : nil
         guard let drag,
-              point.y <= display.full.minY + display.full.height * DragPairing.zoneSize,
+              point.y <= display.full.minY + display.full.height * DragPairing.cornerZoneHeight,
               let frame = StackEntry.current().first(where: { $0.id == drag.id })?.frame else { return middle }
         // Held near one end, the pointer says more about where the window should go than its edges.
         if inMiddle, abs(frame.midX - point.x) > frame.width / 4 { return middle }
@@ -211,9 +212,9 @@ final class DragPairing {
     static func zone(at point: CGPoint) -> (Side, Display)? {
         guard let display = Display.at(point) else { return nil }
         let full = display.full
-        guard point.y <= full.minY + full.height * zoneSize else { return nil }
-        if point.x <= full.minX + full.width * zoneSize { return (.left, display) }
-        if point.x >= full.maxX - full.width * zoneSize { return (.right, display) }
+        guard point.y <= full.minY + full.height * cornerZoneHeight else { return nil }
+        if point.x <= full.minX + full.width * zoneWidth { return (.left, display) }
+        if point.x >= full.maxX - full.width * zoneWidth { return (.right, display) }
         return nil
     }
 
